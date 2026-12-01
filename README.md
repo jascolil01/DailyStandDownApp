@@ -14,13 +14,14 @@ A small web app for handing your day over to tomorrow-you.
 - **Reports**: a monthly report to print or save as PDF, and a timesheet CSV (any month from Trends, or any range from Export) for Excel.
 - **Year at a glance**: a heatmap of the year by hours or tasks done.
 - The browser tab shows tasks left and hours so far.
+- **Pay & PTO** (private to you): enter your hourly rate, overtime rule (default over 40h a week at 1.5×) and a tax/deductions percentage to see gross and estimated take-home pay for this week so far, a projection for the full week, and the last 8 weeks. Enter your PTO balance from a payslip and how much you get each week; leave days you mark are deducted automatically, with booked leave, the next accrual and a year-end projection shown. Figures are estimates, not a payslip.
 - **Coming up**: tasks set for a specific date, which appear in that day's check-in.
 - **Evening stand-down**: what you got done (one tap copies in your ticked tasks), blockers, a mood/energy rating, and tomorrow's tasks (one tap brings today's unfinished ones along).
 - **History**: every day as a searchable list or a month calendar coloured by mood or tasks done. Export any day or date range as a text file or a printable page (save as PDF from the print dialog).
 - **Trends**: mood and tasks over 30 or 90 days, with this week and last week summarised.
 - **Read-only link**: other devices and people can read your entries but cannot change them, and you can hide mood or blockers from it.
 - **Works offline** after the first visit; changes sync when you're back online.
-- **Desktop layout** on wide screens: a sidebar, side-by-side columns (tasks next to the stand-down), History as a list with the selected day alongside, and keyboard shortcuts: `1`–`4` switch sections, `N` adds a task, `I` adds to the inbox, `L` adds to the work log, `/` searches History, `←`/`→` step between days. Phones and narrow windows get the single-column layout.
+- **Desktop layout** on wide screens: a sidebar, side-by-side columns (tasks next to the stand-down), History as a list with the selected day alongside, and keyboard shortcuts: `1`–`5` switch sections, `N` adds a task, `I` adds to the inbox, `L` adds to the work log, `/` searches History, `←`/`→` step between days. Phones and narrow windows get the single-column layout.
 
 The day rolls over at 4am, so a stand-down written after midnight still belongs to the day you just had. If you skip days (a weekend, say), the morning recap shows your most recent entry.
 

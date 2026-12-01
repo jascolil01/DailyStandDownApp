@@ -61,6 +61,7 @@
     trends: '<path d="M4 20V11M10 20V5M16 20v-6M3 20.5h18"/>',
     settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
     latest: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/>',
+    pay: '<rect x="2.5" y="6" width="19" height="13" rx="2.5"/><path d="M2.5 10.5h19M15.5 15h3"/>',
     pin: '<path d="M9 3.5h6l-1 5.5 3.5 3.5v2h-11v-2L10 9z"/><path d="M12 14.5V21"/>',
   };
   const ic = (name, cls) => `<svg class="ic ${cls || ''}" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">${ICONS[name]}</svg>`;
@@ -199,6 +200,85 @@
     return n ? sum : null;
   }
 
+  // Hours a day off is worth: your target if it's one of your working days.
+  function offDayMin(day) {
+    const st = getMeta().settings;
+    return st.workdays.includes(fromKey(day).getDay()) ? Number(st.targetMin) || 0 : 0;
+  }
+
+  // PTO used by a day (leave, and sick if set to come from PTO).
+  function ptoUseMin(e) {
+    if (!e) return 0;
+    if (e.dayType === 'leave' || (e.dayType === 'sick' && getPay().sickUsesPto)) return offDayMin(e.date);
+    return 0;
+  }
+
+  // Paid time off on a day: PTO plus paid public holidays.
+  function paidOffMin(e) {
+    if (!e) return 0;
+    if (e.dayType === 'holiday') return getPay().holidaysPaid ? offDayMin(e.date) : 0;
+    return ptoUseMin(e);
+  }
+
+  // Pay for the Monday-Sunday week starting `start`.
+  // live: count today's hours so far. project: assume your target on the
+  // working days still to come (booked leave is paid as PTO).
+  function weekPay(start, opts) {
+    const o = opts || {};
+    const p = getPay();
+    const today = todayKey();
+    let workMin = 0; let offMin = 0;
+    for (let i = 0; i < 7; i++) {
+      const k = shiftKey(start, i);
+      const e = state.entries[k];
+      if (k > today && !o.project) continue;
+      let m = e ? minutesWorked(e) : null;
+      if (k === today && e && m === null && (o.live || o.project)) {
+        const so = minutesSoFar(e);
+        m = so ? so.min : null;
+        if (o.project && !isOff(e)) m = Math.max(m || 0, offDayMin(k));
+      }
+      if (o.project && k > today) m = isOff(e) ? null : offDayMin(k);
+      if (o.project && k === today && !e) m = offDayMin(k);
+      workMin += m || 0;
+      offMin += paidOffMin(e);
+    }
+    const H = workMin / 60;
+    const reg = Math.min(H, p.otThreshold);
+    const ot = Math.max(0, H - p.otThreshold);
+    const off = offMin / 60;
+    const gross = p.rate * (reg + off) + p.rate * p.otMult * ot;
+    return { hours: H, reg, ot, off, gross, net: gross * (1 - (Number(p.taxPct) || 0) / 100) };
+  }
+
+  // PTO balance in hours at the start of `upTo` + that day's usage, counting
+  // from the balance you entered. Weekly accrual lands every 7 days.
+  function ptoLedger(upTo) {
+    const p = getPay();
+    if (!isKey(p.ptoStartDate) || upTo < p.ptoStartDate) return null;
+    const cap = Number(p.ptoCap) || 0; const add = Number(p.ptoPerWeek) || 0;
+    const yearStart = `${upTo.slice(0, 4)}-01-01`;
+    let bal = Number(p.ptoStart) || 0; let accruedYear = 0; let usedYear = 0;
+    for (let k = p.ptoStartDate, i = 0; k <= upTo; k = shiftKey(k, 1), i++) {
+      if (i > 0 && i % 7 === 0) {
+        const a = cap ? Math.max(0, Math.min(add, cap - bal)) : add;
+        bal += a;
+        if (k >= yearStart) accruedYear += a;
+      }
+      const u = ptoUseMin(state.entries[k]) / 60;
+      bal -= u;
+      if (k >= yearStart) usedYear += u;
+    }
+    return { bal, accruedYear, usedYear };
+  }
+
+  function nextAccrual() {
+    const p = getPay();
+    if (!isKey(p.ptoStartDate) || !(Number(p.ptoPerWeek) > 0)) return null;
+    const n = Math.max(0, daysBetween(p.ptoStartDate, todayKey()));
+    return shiftKey(p.ptoStartDate, (Math.floor(n / 7) + 1) * 7);
+  }
+
   function hoursSummary(e) {
     const w = e && e.work;
     if (!w || !isTime(w.start)) return '';
@@ -229,6 +309,19 @@
     };
   }
   function saveMeta(m) { saveEntry(m); }
+
+  // ---------- pay and PTO (kept in the synced settings row, never shared) ----------
+  const DEFAULT_PAY = {
+    rate: 0, otThreshold: 40, otMult: 1.5, taxPct: 0, currency: 'USD',
+    ptoPerWeek: 0, ptoStart: 0, ptoStartDate: '', ptoCap: 0, sickUsesPto: false, holidaysPaid: true,
+  };
+  const getPay = () => ({ ...DEFAULT_PAY, ...(getMeta().pay || {}) });
+
+  function money(n) {
+    try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: getPay().currency || 'USD' }).format(n || 0); }
+    catch { return `$${(n || 0).toFixed(2)}`; }
+  }
+  const fmtHrs = (h) => `${(Math.round(h * 100) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}h`;
 
   // ---------- day types ----------
   const DAY_TYPES = [['', 'Working day'], ['office', 'Office'], ['remote', 'Remote'], ['leave', 'Leave'], ['sick', 'Sick'], ['holiday', 'Public holiday']];
@@ -587,6 +680,15 @@
     }
     state.cloud.share = error ? null : (data ? data.code : null);
     state.cloud.shareOpts = Object.fromEntries(HIDE_FIELDS.map(([f]) => [f, !!(data && data[f])]));
+    state.cloud.shareLeaks = false;
+    if (state.cloud.share) {
+      try {
+        const res = await client.rpc('shared_entries', { share_code: state.cloud.share });
+        const m = (res.data || []).find((r) => r.day === META);
+        state.cloud.shareLeaks = !!(m && m.data && ['pay', 'inbox', 'waiting'].some((k) => k in m.data));
+      } catch { /* leave as unknown */ }
+    }
+    if (state.tab === 'pay') render();
     if (state.tab === 'settings') render();
   }
 
@@ -621,7 +723,7 @@
   function headerHtml() {
     const tabs = locked() ? []
       : READONLY ? [['latest', 'Latest'], ['history', 'History'], ['trends', 'Trends']]
-      : [['today', 'Today'], ['history', 'History'], ['trends', 'Trends'], ['settings', 'Settings']];
+      : [['today', 'Today'], ['history', 'History'], ['trends', 'Trends'], ['pay', 'Pay & PTO'], ['settings', 'Settings']];
     const who = !READONLY && state.cloud.user ? state.cloud.user.email : '';
     return `
       <header class="top">
@@ -1128,6 +1230,7 @@
     else parts.push(`Target ${fmtDur(exp)}`);
     const wk = balance(weekStart(entry.date), entry.date);
     if (wk !== null) parts.push(`week ${fmtSigned(wk)}`);
+    if (!READONLY && getPay().rate > 0) parts.push(`${money(weekPay(weekStart(entry.date), { live: true }).gross)} this week so far`);
     return esc(parts.join(' · '));
   }
 
@@ -1817,6 +1920,117 @@
     for (const line of $app.querySelectorAll('.xhair')) line.setAttribute('visibility', 'hidden');
   }
 
+  // ---------- Pay & PTO ----------
+
+  function payHtml() {
+    const p = getPay();
+    const today = todayKey();
+    const wk = weekStart(today);
+    const setUp = p.rate > 0;
+    const ptoSet = isKey(p.ptoStartDate);
+    const dayH = (Number(getMeta().settings.targetMin) || 480) / 60;
+    const leak = state.cloud.shareLeaks ? `
+      <p class="banner warn" role="alert">Your read-only link can still receive your pay, PTO, inbox and waiting-on data.
+        Re-run <code>supabase/schema.sql</code> in the Supabase SQL Editor to keep them private, then reload.</p>` : '';
+    let payCards = '';
+    if (setUp) {
+      const now = weekPay(wk, { live: true });
+      const proj = weekPay(wk, { project: true });
+      const last = weekPay(shiftKey(wk, -7));
+      payCards = `
+      <div class="tiles">
+        <div class="tile"><span class="tile-v">${money(now.gross)}</span><span class="tile-l">gross this week so far</span></div>
+        <div class="tile"><span class="tile-v">${money(now.net)}</span><span class="tile-l">est. take-home so far${p.taxPct ? ` (after ${p.taxPct}%)` : ''}</span></div>
+        <div class="tile"><span class="tile-v">${money(proj.gross)}</span><span class="tile-l">projected full week (${money(proj.net)} take-home)</span></div>
+        <div class="tile"><span class="tile-v">${money(last.gross)}</span><span class="tile-l">last week (${money(last.net)} take-home)</span></div>
+      </div>
+      <section class="card" aria-labelledby="weeks-h">
+        <div class="card-head"><h3 id="weeks-h">Weekly pay</h3>
+          <span class="muted small">${money(p.rate)}/h · over ${p.otThreshold}h a week at ${p.otMult}× · estimates, not a payslip</span></div>
+        <div class="table-wrap"><table class="pay-table">
+          <thead><tr><th scope="col">Week of</th><th scope="col">Hours</th><th scope="col">Overtime</th><th scope="col">PTO / holiday</th><th scope="col">Gross</th><th scope="col">Take-home</th></tr></thead>
+          <tbody>${Array.from({ length: 8 }, (_, i) => {
+            const start = shiftKey(wk, -7 * i);
+            const w = weekPay(start, { live: i === 0 });
+            if (i > 0 && !w.hours && !w.off) return '';
+            return `<tr ${i === 0 ? 'class="current"' : ''}><td>${esc(fmtShort(start))}${i === 0 ? ' <span class="tag">so far</span>' : ''}</td>
+              <td>${fmtHrs(w.hours)}</td><td>${w.ot ? fmtHrs(w.ot) : '—'}</td><td>${w.off ? fmtHrs(w.off) : '—'}</td>
+              <td><b>${money(w.gross)}</b></td><td>${money(w.net)}</td></tr>`;
+          }).join('')}</tbody>
+        </table></div>
+      </section>`;
+    } else {
+      payCards = `<section class="card"><h3>Set up your pay</h3>
+        <p class="muted">Enter your hourly rate below to see your pay for each week, worked out from the hours you log.</p></section>`;
+    }
+
+    let ptoCard;
+    if (ptoSet) {
+      const now = ptoLedger(today);
+      const booked = sortedKeys().filter((k) => k > today && ptoUseMin(state.entries[k]) > 0);
+      const afterBooked = booked.length ? ptoLedger(booked[booked.length - 1]) : null;
+      const yearEnd = ptoLedger(`${today.slice(0, 4)}-12-31`);
+      const nx = nextAccrual();
+      const days = (h) => (dayH ? `${(Math.round((h / dayH) * 10) / 10).toLocaleString()} days` : '');
+      ptoCard = `
+      <section class="card" aria-labelledby="pto-h">
+        <div class="card-head"><h3 id="pto-h">PTO</h3>
+          <span class="muted small">${fmtHrs(Number(p.ptoPerWeek) || 0)} added each week${p.ptoCap ? ` · capped at ${fmtHrs(p.ptoCap)}` : ''}</span></div>
+        <div class="tiles">
+          <div class="tile"><span class="tile-v">${fmtHrs(now.bal)}</span><span class="tile-l">balance now (${days(now.bal)})</span></div>
+          <div class="tile"><span class="tile-v">${fmtHrs(now.accruedYear)}</span><span class="tile-l">accrued this year</span></div>
+          <div class="tile"><span class="tile-v">${fmtHrs(now.usedYear)}</span><span class="tile-l">used this year</span></div>
+          <div class="tile"><span class="tile-v">${fmtHrs(yearEnd.bal)}</span><span class="tile-l">projected Dec 31</span></div>
+        </div>
+        ${nx ? `<p class="muted small">Next ${fmtHrs(Number(p.ptoPerWeek))} added on ${esc(fmtDay(nx))}. Counting from ${fmtHrs(Number(p.ptoStart) || 0)} on ${esc(fmtDay(p.ptoStartDate))}.</p>` : ''}
+        ${booked.length ? `<div class="block"><h4>Booked leave</h4><ul class="plain">${booked.map((k) =>
+          `<li>${esc(fmtDay(k))} <span class="muted">— ${fmtHrs(ptoUseMin(state.entries[k]) / 60)}</span></li>`).join('')}</ul>
+          <p class="muted small">Balance after booked leave: <b>${fmtHrs(afterBooked.bal)}</b></p></div>` : ''}
+        ${now.bal < 0 ? '<p class="msg err">Your balance is below zero: you have booked or taken more leave than you have accrued.</p>' : ''}
+      </section>`;
+    } else {
+      ptoCard = `<section class="card" aria-labelledby="pto-h"><h3 id="pto-h">PTO</h3>
+        <p class="muted">Enter your current balance and how much you get each week below. Leave days you mark in the app are taken off automatically.</p></section>`;
+    }
+
+    return `
+      <div class="hero"><h2>Pay &amp; PTO</h2></div>
+      ${leak}
+      ${payCards}
+      <div class="cols">
+        <div class="col-main">${ptoCard}</div>
+        <div class="col-side">${paySettingsHtml(p)}</div>
+      </div>`;
+  }
+
+  function paySettingsHtml(p) {
+    const cur = ['USD', 'CAD', 'GBP', 'EUR', 'AUD', 'NZD'];
+    const num = (id, label, value, attrs) => `<label class="field"><span>${label}</span><input type="number" id="${id}" value="${value}" ${attrs}></label>`;
+    return `
+      <section class="card" aria-labelledby="payset-h">
+        <h3 id="payset-h">Pay &amp; PTO settings</h3>
+        ${state.cloud.message && state.tab === 'pay' ? `<p class="msg" role="status">${esc(state.cloud.message)}</p>` : ''}
+        <div class="form-grid">
+          ${num('pay-rate', 'Hourly rate', p.rate || '', 'min="0" step="0.01" inputmode="decimal" placeholder="e.g. 28.50"')}
+          <label class="field"><span>Currency</span><select id="pay-currency">${cur.map((c) => `<option ${c === p.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+          ${num('pay-ot', 'Overtime after (hours/week)', p.otThreshold, 'min="0" step="0.5"')}
+          ${num('pay-mult', 'Overtime multiplier', p.otMult, 'min="1" step="0.1"')}
+          ${num('pay-tax', 'Tax &amp; deductions (%)', p.taxPct || '', 'min="0" max="100" step="0.5" placeholder="e.g. 22"')}
+        </div>
+        <h4 class="sub">PTO</h4>
+        <div class="form-grid">
+          ${num('pto-week', 'PTO added each week (hours)', p.ptoPerWeek || '', 'min="0" step="0.01" placeholder="e.g. 3.08"')}
+          ${num('pto-cap', 'Maximum balance (hours, optional)', p.ptoCap || '', 'min="0" step="0.5"')}
+          ${num('pto-start', 'Balance on your last payslip (hours)', isKey(p.ptoStartDate) ? p.ptoStart : '', 'step="0.01" placeholder="e.g. 42.5"')}
+          <label class="field"><span>Payslip date</span><input type="date" id="pto-date" value="${isKey(p.ptoStartDate) ? p.ptoStartDate : todayKey()}"></label>
+        </div>
+        <p class="muted small">Use the date your PTO was last added (usually your payday), so each week's PTO lands on the right day. Leave you mark in the app from that date on is taken off, ${fmtDur(Number(getMeta().settings.targetMin) || 480)} per working day. Update these whenever you get a new payslip.</p>
+        <label class="check"><input type="checkbox" id="pto-sick" ${p.sickUsesPto ? 'checked' : ''}> Sick days come out of PTO</label>
+        <label class="check"><input type="checkbox" id="pay-hol" ${p.holidaysPaid ? 'checked' : ''}> Public holidays are paid</label>
+        <div><button class="btn primary" data-action="save-pay">Save</button></div>
+      </section>`;
+  }
+
   // ---------- read-only Latest, sign-in, settings ----------
 
   function latestHtml() {
@@ -1942,7 +2156,7 @@
       <section class="card">
         <h3>Keyboard shortcuts</h3>
         <table class="shortcuts"><tbody>
-          <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td>Today, History, Trends, Settings</td></tr>
+          <tr><td><kbd>1</kbd> – <kbd>5</kbd></td><td>Today, History, Trends, Pay &amp; PTO, Settings</td></tr>
           <tr><td><kbd>N</kbd></td><td>Add a task (on Today)</td></tr>
           <tr><td><kbd>I</kbd></td><td>Add to the inbox</td></tr>
           <tr><td><kbd>L</kbd></td><td>Add to the work log</td></tr>
@@ -1980,6 +2194,7 @@
       : state.tab === 'latest' ? latestHtml()
       : state.tab === 'history' ? historyHtml()
       : state.tab === 'trends' ? trendsHtml()
+      : state.tab === 'pay' && !READONLY ? payHtml()
       : settingsHtml();
     $app.innerHTML = `
       ${headerHtml()}
@@ -2199,6 +2414,7 @@
     if (error) return setMessage(error.message);
     state.cloud.share = code;
     setMessage('Read-only link is ready.');
+    loadShare();
   }
 
   function exportBackup() {
@@ -2601,6 +2817,29 @@
       saveEntry(e); render();
     },
 
+    // pay & PTO settings
+    'save-pay'() {
+      const val = (id) => (document.getElementById(id) || {}).value;
+      const n = (id, d) => { const v = parseFloat(val(id)); return Number.isFinite(v) ? v : d; };
+      const m = getMeta();
+      const old = { ...DEFAULT_PAY, ...(m.pay || {}) };
+      const bal = val('pto-start');
+      const date = val('pto-date');
+      const pay = {
+        ...old,
+        rate: Math.max(0, n('pay-rate', 0)), currency: val('pay-currency') || 'USD',
+        otThreshold: Math.max(0, n('pay-ot', 40)), otMult: Math.max(1, n('pay-mult', 1.5)),
+        taxPct: Math.min(100, Math.max(0, n('pay-tax', 0))),
+        ptoPerWeek: Math.max(0, n('pto-week', 0)), ptoCap: Math.max(0, n('pto-cap', 0)),
+        sickUsesPto: !!(document.getElementById('pto-sick') || {}).checked,
+        holidaysPaid: !!(document.getElementById('pay-hol') || {}).checked,
+      };
+      if (bal !== '' && isKey(date)) { pay.ptoStart = parseFloat(bal) || 0; pay.ptoStartDate = date; }
+      m.pay = pay;
+      saveMeta(m);
+      setMessage('Pay & PTO saved.');
+    },
+
     // settings: working hours
     'save-target'() {
       const hrs = Number((document.getElementById('set-target') || {}).value);
@@ -2822,7 +3061,7 @@
     const t = ev.target;
     if (t && t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return;
     if (locked()) return;
-    const tabs = READONLY ? ['latest', 'history', 'trends'] : ['today', 'history', 'trends', 'settings'];
+    const tabs = READONLY ? ['latest', 'history', 'trends'] : ['today', 'history', 'trends', 'pay', 'settings'];
     const go = (tab) => actions.tab({ dataset: { tab } });
     if (/^[1-9]$/.test(ev.key) && tabs[Number(ev.key) - 1]) {
       ev.preventDefault(); go(tabs[Number(ev.key) - 1]); return;

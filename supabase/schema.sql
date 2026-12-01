@@ -57,6 +57,10 @@ create policy "share owner all" on public.share_links
 -- the owner of that code, minus any fields the owner chose to hide. There is
 -- no matching function for writing, so people with the link cannot change
 -- anything.
+--
+-- The app keeps settings, pay, PTO, the inbox and the waiting-on list in one
+-- extra row dated 1900-01-01. Only its working-hours settings are ever sent
+-- to the link; pay, PTO, inbox and waiting-on stay private.
 create or replace function public.shared_entries(share_code text)
 returns table (day date, data jsonb, updated_at timestamptz)
 language sql
@@ -65,11 +69,18 @@ security definer
 set search_path = ''
 as $$
   select e.day,
+         case when e.day = date '1900-01-01' then
+           jsonb_build_object(
+             'date', e.data -> 'date',
+             'settings', coalesce(e.data -> 'settings', '{}'::jsonb),
+             'updatedAt', e.data -> 'updatedAt')
+         else
          e.data - array_remove(array[
            case when s.hide_mood then 'mood' end,
            case when s.hide_notes then 'notes' end,
            case when s.hide_blockers then 'blockers' end
-         ], null),
+         ], null)
+         end,
          e.updated_at
   from public.entries e
   join public.share_links s on s.owner = e.owner

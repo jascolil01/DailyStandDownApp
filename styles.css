@@ -632,3 +632,16 @@ button.cal-day.empty { background: none; }
 .card .tile-v { font-size: 1.25rem; }
 .card .tile { padding: 10px 12px; }
 .chart .target-label { paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
+
+/* ---------- pay & PTO ---------- */
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 14px; }
+.form-grid .field > span { font-size: 0.82rem; }
+.form-grid select { width: 100%; min-height: 40px; }
+.pay-table td, .pay-table th { white-space: nowrap; }
+.pay-table td:nth-child(n+2), .pay-table th:nth-child(n+2) { text-align: right; }
+.pay-table tr.current td { background: var(--primary-soft); }
+.pay-table tr.current td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+
+@media (max-width: 480px) {
+  .tab { padding: 10px 8px; font-size: 0.85rem; }
+}
