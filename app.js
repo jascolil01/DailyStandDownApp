@@ -1013,6 +1013,7 @@
       </div>
       <div class="cols side-first">
       <div class="col-side">
+      ${missedHtml()}
       ${prev ? `
       <section class="card">
         <h3>Recap of ${esc(relDay(prev.date))}</h3>
@@ -1126,7 +1127,7 @@
     return `
       <section class="card">
         <div class="card-head">
-          <h3>Today's tasks</h3>
+          <h3>${entry.date === todayKey() ? "Today's tasks" : 'Tasks for the day'}</h3>
           ${total ? `<span class="stat">${done} of ${total} done</span>` : ''}
         </div>
         ${total ? taskListHtml('today', entry.tasks, true) : '<p class="muted">No tasks for today yet.</p>'}
@@ -1164,7 +1165,7 @@
     return `
       <section class="card">
         <h3>Evening stand-down</h3>
-        <p class="muted">Fill this in whenever you like during the day. It saves as you type.</p>
+        <p class="muted">${entry.date === todayKey() ? 'Fill this in whenever you like during the day. It saves as you type.' : 'What happened that day. It saves as you type.'}</p>
         <div class="field">
           <div class="field-head"><label for="f-done">What I got done</label>
             ${ticked.length ? `<button class="btn small" data-action="fill-done">Add ticked tasks (${ticked.length})</button>` : ''}</div>
@@ -1180,15 +1181,15 @@
           </div>
         </div>
         <div class="field">
-          <div class="field-head"><span>Tasks for tomorrow</span>
-            ${unfinished.length ? `<button class="btn small" data-action="carry-unfinished">Add today's unfinished (${unfinished.length})</button>` : ''}</div>
+          <div class="field-head"><span>${entry.date === todayKey() ? 'Tasks for tomorrow' : 'Tasks for the next day'}</span>
+            ${unfinished.length ? `<button class="btn small" data-action="carry-unfinished">Add ${entry.date === todayKey() ? "today's" : 'the'} unfinished (${unfinished.length})</button>` : ''}</div>
           ${taskListHtml('next', entry.nextTasks, false)}
           <div class="add-row">
-            <input type="text" data-focus="next-add" data-enter="next-add" placeholder="Add a task for tomorrow" aria-label="Add a task for tomorrow" maxlength="300">
+            <input type="text" data-focus="next-add" data-enter="next-add" placeholder="${entry.date === todayKey() ? 'Add a task for tomorrow' : 'Add a task for the next day'}" aria-label="${entry.date === todayKey() ? 'Add a task for tomorrow' : 'Add a task for the next day'}" maxlength="300">
             <button class="btn" data-action="next-add">Add</button>
           </div>
         </div>
-        <button class="btn primary big" data-action="close-day">${entry.closedAt ? 'Save changes' : 'Stand down for the day'}</button>
+        <button class="btn primary big" data-action="close-day">${entry.date !== todayKey() ? 'Save stand-down' : entry.closedAt ? 'Save changes' : 'Stand down for the day'}</button>
       </section>`;
   }
 
@@ -1203,11 +1204,11 @@
         </div>
         <div class="work-grid">
           <label class="field"><span>Started</span>
-            <span class="time-row"><input type="time" data-work="start" value="${esc(w.start || '')}">
-            <button class="btn small" data-action="work-now" data-which="start">Now</button></span></label>
+            <span class="time-row"><input type="time" data-work="start" value="${esc(w.start || '')}" aria-label="Started">
+            ${entry.date === todayKey() ? '<button class="btn small" data-action="work-now" data-which="start">Now</button>' : ''}</span></label>
           <label class="field"><span>Finished</span>
-            <span class="time-row"><input type="time" data-work="end" value="${esc(w.end || '')}">
-            <button class="btn small" data-action="work-now" data-which="end">Now</button></span></label>
+            <span class="time-row"><input type="time" data-work="end" value="${esc(w.end || '')}" aria-label="Finished">
+            ${entry.date === todayKey() ? '<button class="btn small" data-action="work-now" data-which="end">Now</button>' : ''}</span></label>
           <label class="field"><span>Break (minutes)</span>
             <input type="number" data-work="breakMin" min="0" max="600" step="5" inputmode="numeric" value="${Number(w.breakMin) || 0}"></label>
         </div>
@@ -1294,8 +1295,9 @@
     return `
       <section class="card" aria-labelledby="log-h">
         <div class="card-head"><h3 id="log-h">Work log</h3>${(entry.log || []).length ? `<span class="stat">${entry.log.length}</span>` : ''}</div>
-        ${logListHtml(entry.log, true) || '<p class="muted small">Quick notes as the day goes: calls, decisions, who said what. The time is added for you.</p>'}
+        ${logListHtml(entry.log, true) || `<p class="muted small">${entry.date === todayKey() ? 'Quick notes as the day goes: calls, decisions, who said what. The time is added for you.' : 'Add anything worth remembering from this day, with roughly when it happened.'}</p>`}
         <div class="add-row">
+          ${entry.date === todayKey() ? '' : '<input type="time" id="log-time" value="12:00" aria-label="Time" class="log-time-input">'}
           <input type="text" data-focus="log-add" data-enter="log-add" placeholder="What happened?" aria-label="Add to work log" maxlength="500">
           <button class="btn" data-action="log-add">Log</button>
         </div>
@@ -1305,6 +1307,41 @@
   function workTotalText(entry, so) {
     if (!so) return '<span class="muted">Not started</span>';
     return `<b>${fmtDur(so.min)}</b> ${so.live ? 'so far' : 'worked'}`;
+  }
+
+  // Working days in the past week with no stand-down (no entry, or never
+  // closed out), from your first entry onwards, minus ones you skipped.
+  function missedDays() {
+    const today = todayKey();
+    const first = sortedKeys().find((k) => !isMarkerOnly(state.entries[k]));
+    if (!first) return [];
+    const meta = getMeta();
+    const skipped = new Set(meta.missedSkipped || []);
+    const out = [];
+    for (let i = 7; i >= 1; i--) {
+      const k = shiftKey(today, -i);
+      const e = state.entries[k];
+      if (k < first || skipped.has(k) || isOff(e)) continue;
+      if (!meta.settings.workdays.includes(fromKey(k).getDay())) continue;
+      if (!e || !e.closedAt) out.push(k);
+    }
+    return out;
+  }
+
+  function missedHtml() {
+    if (READONLY) return '';
+    const days = missedDays();
+    if (!days.length) return '';
+    return `
+      <section class="card notice-card" aria-labelledby="missed-h">
+        <h3 id="missed-h">${days.length === 1 ? 'You missed a stand-down' : `You missed ${days.length} stand-downs`}</h3>
+        <ul class="missed">${days.map((k) => `
+          <li><span><b>${esc(fmtDay(k))}</b> <span class="muted">— ${state.entries[k] ? 'not closed out' : 'nothing recorded'}</span></span>
+            <span class="row">
+              <button class="btn small primary" data-action="edit-day" data-day="${k}">Fill it in</button>
+              <button class="btn small" data-action="missed-skip" data-day="${k}" aria-label="Skip ${esc(fmtDay(k))}">Skip</button>
+            </span></li>`).join('')}</ul>
+      </section>`;
   }
 
   function pinButtonHtml(entry) {
@@ -1343,6 +1380,7 @@
       <div class="cols">
         <div class="col-main">
           ${workCardHtml(entry)}
+          ${missedHtml()}
           ${missingPlannedHtml(entry, prev)}
           ${staleHtml(entry)}
           ${todayTasksHtml(entry)}
@@ -1468,6 +1506,7 @@
           <div class="row">
             ${OFF_TYPES.map((t) => `<button class="btn small ${e && e.dayType === t ? 'on' : ''}" data-action="mark-day" data-type="${t}">${dayTypeLabel(t)}</button>`).join('')}
             ${e ? '<button class="btn small" data-action="mark-day" data-type="">Clear</button>' : ''}
+            ${state.calPick < todayKey() ? `<span class="row-sep" aria-hidden="true"></span><button class="btn small primary" data-action="edit-day" data-day="${state.calPick}">Fill in this day</button>` : ''}
             <button class="btn small link" data-action="cal-pick" data-day="${state.calPick}">Cancel</button>
           </div>
         </div>`;
@@ -1522,6 +1561,32 @@
     return latestRealDay();
   }
 
+  // Editing a past day: the same cards as Today, for that date.
+  function historyEditHtml(day, withBack) {
+    const e = state.entries[day] || blankEntry(day);
+    return `
+      <div class="day-nav">
+        ${withBack ? `<button class="btn" data-action="edit-done">${ic('back')} Back to History</button>` : ''}
+        <span class="spacer"></span>
+        <button class="btn primary" data-action="edit-done">${ic('check')} Done editing</button>
+      </div>
+      <div class="hero">
+        <p class="eyebrow">Editing a past day</p>
+        <h2>${esc(fmtDate(day))}</h2>
+        <p class="muted">Changes save as you type. Tick off what you finished, fill in the stand-down and set the next day's tasks.</p>
+      </div>
+      <div class="cols edit-cols">
+        <div class="col-main">
+          ${workCardHtml(e)}
+          ${todayTasksHtml(e)}
+        </div>
+        <div class="col-side">
+          ${standdownFormHtml(e)}
+          ${logCardHtml(e)}
+        </div>
+      </div>`;
+  }
+
   function historyDayHtml(day, withBack) {
     const keys = sortedKeys();
     const i = keys.indexOf(day);
@@ -1535,7 +1600,8 @@
       </div>
       <div class="hero hero-row"><h2>${esc(fmtDate(day))}</h2>
         <div class="row">
-          ${READONLY ? '' : `${pinButtonHtml(state.entries[day])}
+          ${READONLY ? '' : `<button class="btn small primary" data-action="edit-day" data-day="${day}">Edit day</button>
+          ${pinButtonHtml(state.entries[day])}
           <label class="inline-field sr-label"><span class="sr">Day type</span>${dayTypeSelectHtml(day, state.entries[day].dayType)}</label>`}
           <button class="btn small" data-action="export-open" data-day="${day}">Export</button>
         </div></div>
@@ -1545,6 +1611,8 @@
 
   function historyHtml() {
     const desk = isDesktop();
+    const editing = !READONLY && isKey(state.editDay) && state.editDay < todayKey() ? state.editDay : null;
+    if (editing) return historyEditHtml(editing, true);
     if (!desk && state.historyDay && state.entries[state.historyDay]) return historyDayHtml(state.historyDay, true);
     const listPane = `
       <div class="hero hero-row"><h2>History</h2>
@@ -2363,8 +2431,14 @@
     return state.entries[k] || blankEntry(k);
   }
 
+  // The day being edited: a past day opened for editing in History, else today.
+  function currentEntry() {
+    if (state.tab === 'history' && state.editDay) return state.entries[state.editDay] || blankEntry(state.editDay);
+    return todayEntry();
+  }
+
   function getList(list) {
-    const e = todayEntry();
+    const e = currentEntry();
     return { e, arr: list === 'today' ? e.tasks : e.nextTasks };
   }
 
@@ -2444,10 +2518,32 @@
 
   const actions = {
     tab(el) {
-      state.tab = el.dataset.tab; state.historyDay = null; state.menu = null;
+      state.tab = el.dataset.tab; state.historyDay = null; state.editDay = null; state.menu = null;
       state.exportOpen = false; state.cloud.message = ''; render();
     },
-    'open-day'(el) { state.historyDay = el.dataset.day || null; state.exportOpen = false; render(); window.scrollTo(0, 0); },
+    'open-day'(el) { state.historyDay = el.dataset.day || null; state.editDay = null; state.exportOpen = false; render(); window.scrollTo(0, 0); },
+    'edit-day'(el) {
+      const day = el.dataset.day;
+      state.calPick = null; state.menu = null;
+      if (day === todayKey()) { state.tab = 'today'; state.editDay = null; render(); window.scrollTo(0, 0); return; }
+      state.tab = 'history'; state.historyDay = day; state.editDay = day; state.exportOpen = false;
+      render(); window.scrollTo(0, 0);
+    },
+    'edit-done'() {
+      // Finishing edits on a past day counts as standing it down.
+      const e = state.editDay && state.entries[state.editDay];
+      if (e && !isMarkerOnly(e) && (!e.closedAt || !e.checkedInAt)) {
+        e.closedAt = e.closedAt || Date.now();
+        e.checkedInAt = e.checkedInAt || Date.now();
+        saveEntry(e);
+      }
+      state.editDay = null; state.menu = null; render();
+    },
+    'missed-skip'(el) {
+      const m = getMeta();
+      m.missedSkipped = [...(m.missedSkipped || []), el.dataset.day].slice(-60);
+      saveMeta(m); render();
+    },
     reload() { loadShared(); },
     'hist-view'(el) { state.histView = el.dataset.view; render(); },
     'hist-filter'(el) { state.histFilter = el.dataset.filter; render(); },
@@ -2546,16 +2642,16 @@
     // today's tasks and tomorrow's tasks
     'task-add'() {
       const text = takeInput('task-add');
-      if (text) { const e = todayEntry(); e.tasks.push({ id: uid(), text, done: false, carried: false }); saveEntry(e); }
+      if (text) { const e = currentEntry(); e.tasks.push({ id: uid(), text, done: false, carried: false }); saveEntry(e); }
       render();
     },
     'next-add'() {
       const text = takeInput('next-add');
-      if (text) { const e = todayEntry(); e.nextTasks.push({ id: uid(), text }); saveEntry(e); }
+      if (text) { const e = currentEntry(); e.nextTasks.push({ id: uid(), text }); saveEntry(e); }
       render();
     },
     'task-toggle'(el) {
-      const e = todayEntry();
+      const e = currentEntry();
       const t = e.tasks.find((x) => x.id === el.dataset.id);
       if (t) { t.done = el.checked; saveEntry(e); }
       render();
@@ -2706,14 +2802,14 @@
 
     // evening stand-down
     'fill-done'() {
-      const e = todayEntry();
+      const e = currentEntry();
       const ticked = e.tasks.filter((t) => t.done && !norm(e.done).includes(norm(t.text)));
       const lines = ticked.map((t) => `- ${t.text}`).join('\n');
       e.done = e.done && e.done.trim() ? `${e.done.replace(/\s+$/, '')}\n${lines}` : lines;
       saveEntry(e); render();
     },
     'carry-unfinished'() {
-      const e = todayEntry();
+      const e = currentEntry();
       const have = new Set(e.nextTasks.map((t) => norm(t.text)));
       for (const t of e.tasks) {
         if (!t.done && !have.has(norm(t.text))) {
@@ -2723,7 +2819,7 @@
       saveEntry(e); render();
     },
     mood(el) {
-      const e = todayEntry();
+      const e = currentEntry();
       const n = Number(el.dataset.n);
       e.mood = e.mood === n ? null : n;
       saveEntry(e); render();
@@ -2731,11 +2827,13 @@
     'close-day'() {
       const pending = takeInput('next-add');
       state.focus = null;
-      const e = todayEntry();
+      const e = currentEntry();
       if (pending) e.nextTasks.push({ id: uid(), text: pending });
       e.closedAt = e.closedAt || Date.now();
       e.work = { ...blankEntry(e.date).work, ...(e.work || {}) };
-      if (isTime(e.work.start) && !isTime(e.work.end)) e.work.end = nowHHMM();
+      // Only today's finish time can be "now"; a past day keeps what you typed.
+      if (e.date === todayKey() && isTime(e.work.start) && !isTime(e.work.end)) e.work.end = nowHHMM();
+      if (e.date !== todayKey()) { e.checkedInAt = e.checkedInAt || Date.now(); state.editDay = null; }
       state.editingClose = false;
       state.menu = null;
       saveEntry(e); flushNow(); render();
@@ -2787,11 +2885,12 @@
     // work log
     'log-add'() {
       const text = takeInput('log-add');
-      if (text) { const e = todayEntry(); e.log = [...(e.log || []), { id: uid(), at: nowHHMM(), text }]; saveEntry(e); }
+      const at = (document.getElementById('log-time') || {}).value;
+      if (text) { const e = currentEntry(); e.log = [...(e.log || []), { id: uid(), at: isTime(at) ? at : nowHHMM(), text }]; saveEntry(e); }
       render();
     },
     'log-remove'(el) {
-      const e = todayEntry();
+      const e = currentEntry();
       e.log = (e.log || []).filter((l) => l.id !== el.dataset.id);
       saveEntry(e); render();
     },
@@ -2939,11 +3038,11 @@
   $app.addEventListener('input', (ev) => {
     const el = ev.target;
     if (el.dataset.field) {
-      const e = todayEntry();
+      const e = currentEntry();
       e[el.dataset.field] = el.value;
       saveEntry(e);
     } else if (el.dataset.work) {
-      const e = todayEntry();
+      const e = currentEntry();
       const k = el.dataset.work;
       const v = k === 'breakMin' ? Math.max(0, Math.min(600, Number(el.value) || 0)) : (isTime(el.value) ? el.value : '');
       e.work = { ...blankEntry(e.date).work, ...(e.work || {}), [k]: v };
@@ -3097,7 +3196,7 @@
       if (!day) return;
       const keys = sortedKeys();
       const next = keys[keys.indexOf(day) + (ev.key === 'ArrowLeft' ? -1 : 1)];
-      if (next) { ev.preventDefault(); state.historyDay = next; render(); }
+      if (next) { ev.preventDefault(); state.historyDay = next; state.editDay = null; render(); }
     }
   });
 

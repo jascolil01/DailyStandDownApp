@@ -15,6 +15,7 @@ A small web app for handing your day over to tomorrow-you.
 - **Year at a glance**: a heatmap of the year by hours or tasks done.
 - The browser tab shows tasks left and hours so far.
 - **Pay & PTO** (private to you): enter your hourly rate, overtime rule (default over 40h a week at 1.5×) and a tax/deductions percentage to see gross and estimated take-home pay for this week so far, a projection for the full week, and the last 8 weeks. Enter your PTO balance from a payslip and how much you get each week; leave days you mark are deducted automatically, with booked leave, the next accrual and a year-end projection shown. Figures are estimates, not a payslip.
+- **Edit past days**: open any day in History and choose **Edit day** to tick off tasks, fill in the stand-down, fix hours, set the next day's tasks or add to the work log. Click an empty calendar day and choose **Fill in this day** for a day you missed. Today also lists working days from the past week you didn't stand down, with **Fill it in** and **Skip**.
 - **Coming up**: tasks set for a specific date, which appear in that day's check-in.
 - **Evening stand-down**: what you got done (one tap copies in your ticked tasks), blockers, a mood/energy rating, and tomorrow's tasks (one tap brings today's unfinished ones along).
 - **History**: every day as a searchable list or a month calendar coloured by mood or tasks done. Export any day or date range as a text file or a printable page (save as PDF from the print dialog).

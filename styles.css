@@ -645,3 +645,9 @@ button.cal-day.empty { background: none; }
 @media (max-width: 480px) {
   .tab { padding: 10px 8px; font-size: 0.85rem; }
 }
+
+/* ---------- editing past days ---------- */
+.missed li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--warn-line); }
+.missed li:last-child { border-bottom: 0; padding-bottom: 0; }
+.log-time-input { flex: none !important; width: 150px !important; }
+.row-sep { flex: 1; }
